@@ -1,0 +1,167 @@
+#!/bin/bash
+
+# Detect AArch64 and install MySQL 8 otherwise MariaDB
+if [ "$(uname -m)" == "aarch64" ]; then
+    echo "Detected AArch64 architecture, skipping MySQL 8 for manual install."
+    bash hst-install.sh --apache yes --phpfpm yes --multiphp yes --vsftpd yes --proftpd no --named no --mariadb no --mysql8 no --postgresql yes --exim no --dovecot no --sieve no --clamav no --spamassassin no --iptables yes --fail2ban no --quota no --api yes --interactive no --with-debs no  --port '8083' --hostname 'local.dev.pw' --email 'devstia@dev.pw' --username 'admin' --password 'personalweb' --lang 'en'
+
+    # Install MySQL 8 Generic for AArch64 manually
+    echo "Installing MySQL 8 for AArch64 manually."
+    apt install -y libaio1 libncurses6
+    wget https://dev.mysql.com/get/Downloads/MySQL-8.0/mysql-8.4.4-linux-glibc2.28-aarch64.tar.xz
+    tar -xvf mysql-8.4.4-linux-glibc2.28-aarch64.tar.xz
+    mv mysql-8.4.4-linux-glibc2.28-aarch64 /usr/local/mysql
+    useradd -r -d /usr/local/mysql -s /bin/false mysql
+    mkdir -p /usr/local/mysql/data
+    chown -R mysql:mysql /usr/local/mysql
+
+    # Create MySQL 8 configuration
+
+cat <<EOT > /usr/local/mysql/my.cnf
+[client]
+port=3306
+socket=/usr/local/mysql/mysql.sock
+default-character-set=utf8mb4
+
+[mysql]
+default-character-set=utf8mb4
+
+[mysqld_safe]
+socket=/usr/local/mysql/mysql.sock
+
+[mysqld]
+user=mysql
+pid-file=/usr/local/mysql/data/mysqld.pid
+socket=/usr/local/mysql/mysql.sock
+port=3306
+basedir=/usr/local/mysql
+datadir=/usr/local/mysql/data
+tmpdir=/tmp
+lc-messages-dir=/usr/local/mysql/share
+log_error=/var/log/mysql_error.log
+collation-server = utf8mb4_unicode_520_ci
+init-connect='SET NAMES utf8mb4'
+character-set-server = utf8mb4
+
+symbolic-links=0
+local-infile=0
+
+skip-external-locking
+key_buffer_size = 256M
+max_allowed_packet = 32M
+table_open_cache = 256
+sort_buffer_size = 1M
+read_buffer_size = 1M
+read_rnd_buffer_size = 4M
+myisam_sort_buffer_size = 64M
+thread_cache_size = 8
+
+#innodb_use_native_aio = 0
+innodb_file_per_table
+
+max_connections=200
+max_user_connections=50
+wait_timeout=100
+interactive_timeout=50
+EOT
+
+    # Allow mysql_error.log to be written by mysql
+    touch /var/log/mysql_error.log
+    chown mysql:mysql /var/log/mysql_error.log
+
+    # Initialize and capture the temporary password from the output
+    initialize_output=$(mktemp)
+    /usr/local/mysql/bin/mysqld --initialize --user=mysql --datadir=/usr/local/mysql/data > "$initialize_output" 2>&1
+    temp_password=$(grep 'temporary password' "$initialize_output" | awk '{print $NF}')
+
+    # Create the mysql service
+
+cat <<EOT > /etc/systemd/system/mysql.service
+[Unit]
+Description=MySQL Server
+After=network.target
+
+[Service]
+User=mysql
+Group=mysql
+ExecStart=/usr/local/mysql/bin/mysqld --defaults-file=/usr/local/mysql/my.cnf
+Restart=always
+LimitNOFILE=5000
+
+[Install]
+WantedBy=multi-user.target
+EOT
+sleep 3
+
+    # Start the MySQL service
+    systemctl daemon-reload
+    systemctl enable mysql
+    systemctl start mysql
+
+    # Secure the MySQL installation using expect
+    ## TBD: Do this manually, review hestia install script for guidance
+
+
+# # Securing MariaDB/MySQL installation
+# 	mpass=$(gen_pass)
+# 	echo -e "[client]\npassword='$mpass'\n" > /root/.my.cnf
+# 	chmod 600 /root/.my.cnf
+
+# 	if [ -f '/usr/bin/mariadb' ]; then
+# 		mysql_server="mariadb"
+# 	else
+# 		mysql_server="mysql"
+# 	fi
+# 	# Alter root password
+# 	$mysql_server -e "ALTER USER 'root'@'localhost' IDENTIFIED BY '$mpass'; FLUSH PRIVILEGES;"
+# 	if [ "$mysql_type" = 'MariaDB' ]; then
+# 		# Allow mysql access via socket for startup
+# 		$mysql_server -e "UPDATE mysql.global_priv SET priv=json_set(priv, '$.password_last_changed', UNIX_TIMESTAMP(), '$.plugin', 'mysql_native_password', '$.authentication_string', 'invalid', '$.auth_or', json_array(json_object(), json_object('plugin', 'unix_socket'))) WHERE User='root';"
+# 		# Disable anonymous users
+# 		$mysql_server -e "DELETE FROM mysql.global_priv WHERE User='';"
+# 	else
+# 		$mysql_server -e "ALTER USER 'root'@'localhost' IDENTIFIED WITH caching_sha2_password BY '$mpass';"
+# 		$mysql_server -e "DELETE FROM mysql.user WHERE User='';"
+# 		$mysql_server -e "DELETE FROM mysql.user WHERE User='root' AND Host NOT IN ('localhost', '127.0.0.1', '::1');"
+# 	fi
+# 	# Drop test database
+# 	$mysql_server -e "DROP DATABASE IF EXISTS test"
+# 	$mysql_server -e "DELETE FROM mysql.db WHERE Db='test' OR Db='test\\_%'"
+# 	# Flush privileges
+# 	$mysql_server -e "FLUSH PRIVILEGES;"
+
+
+
+
+#     expect <<EOF
+# spawn /usr/local/mysql/bin/mysql_secure_installation --socket=/usr/local/mysql/mysql.sock
+# expect "Enter password for user root:"
+# send "$temp_password\r"
+# expect "New password:"
+# send "personalweb\r"
+# expect "Re-enter new password:"
+# send "personalweb\r"
+# expect "VALIDATE PASSWORD COMPONENT can be used to test passwords and improve security.*"
+# send "n\r"
+# expect "Change the password for root ? ((Press y|Y for Yes, any other key for No) :"
+# send "n\r"
+# expect "Remove anonymous users? (Press y|Y for Yes, any other key for No) :"
+# send "y\r"
+# expect "Disallow root login remotely? (Press y|Y for Yes, any other key for No) :"
+# send "n\r"
+# expect "Remove test database and access to it? (Press y|Y for Yes, any other key for No) :"
+# send "y\r"
+# expect "Reload privilege tables now? (Press y|Y for Yes, any other key for No) :"
+# send "y\r"
+# expect eof
+# EOF
+
+else
+    bash hst-install.sh --apache yes --phpfpm yes --multiphp yes --vsftpd yes --proftpd no --named no --mariadb no --mysql8 yes --postgresql yes --exim no --dovecot no --sieve no --clamav no --spamassassin no --iptables yes --fail2ban no --quota no --api yes --interactive no --with-debs no  --port '8083' --hostname 'local.dev.pw' --email 'devstia@dev.pw' --username 'admin' --password 'personalweb' --lang 'en'
+
+fi 
+
+# Add ll globally
+cat <<EOT >> /etc/bash.bashrc
+alias ll='ls -alF'
+EOT
