@@ -20,7 +20,7 @@ backup, restore) addresses the server through the database's `HOST`.
 
 - **Database list**: Type shows `MariaDB` or `MySQL 8` per database; the
   toolbar button is relabelled `phpMyAdmin (MariaDB)` and a second
-  `phpMyAdmin (MySQL8)` button (maroon icon) opens phpMyAdmin server 2.
+  `phpMyAdmin (MySQL8)` button (purple icon) opens phpMyAdmin server 2.
 - **Add Database**: the Type dropdown offers `MariaDB`, `MySQL 8` and
   `PostgreSQL`. Choosing MySQL 8 selects the `mysql8.local` host; the plugin
   rewrites the UI-only type on submit, so the stored db.conf stays native
@@ -36,7 +36,7 @@ Clone into the plugin folder named `mysql8`:
 
 ```
 cd /usr/local/hestia/plugins
-sudo git clone https://github.com/virtuosoft-dev/hcpp-mysql8 mysql8
+sudo git clone --branch v1.0.0 https://github.com/virtuosoft-dev/hcpp-mysql8 mysql8
 ```
 
 Then logout/login as admin (or Server -> Configure -> Plugins -> Save) to let
