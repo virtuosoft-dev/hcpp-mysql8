@@ -334,7 +334,7 @@ class Mysql8 {
             'STATE'  => $state,
             'CPU'    => '0',
             'MEM'    => '0',
-            'RTIME'  => '',
+            'RTIME'  => '0',
         ];
 
         $trimmed = ltrim((string) $output);
