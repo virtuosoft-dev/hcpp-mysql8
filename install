@@ -1,167 +1,175 @@
 #!/bin/bash
+# hcpp-mysql8 side-by-side installer: MySQL 8.4 LTS next to MariaDB.
+# Installs MySQL 8 into /opt/mysql8 on 127.0.0.1:3307 and registers it with
+# HestiaCP as a second "mysql" database host. MariaDB is left untouched.
 
-# Detect AArch64 and install MySQL 8 otherwise MariaDB
-if [ "$(uname -m)" == "aarch64" ]; then
-    echo "Detected AArch64 architecture, skipping MySQL 8 for manual install."
-    bash hst-install.sh --apache yes --phpfpm yes --multiphp yes --vsftpd yes --proftpd no --named no --mariadb no --mysql8 no --postgresql yes --exim no --dovecot no --sieve no --clamav no --spamassassin no --iptables yes --fail2ban no --quota no --api yes --interactive no --with-debs no  --port '8083' --hostname 'local.dev.pw' --email 'devstia@dev.pw' --username 'admin' --password 'personalweb' --lang 'en'
+set -euo pipefail
 
-    # Install MySQL 8 Generic for AArch64 manually
-    echo "Installing MySQL 8 for AArch64 manually."
-    apt install -y libaio1 libncurses6
-    wget https://dev.mysql.com/get/Downloads/MySQL-8.0/mysql-8.4.4-linux-glibc2.28-aarch64.tar.xz
-    tar -xvf mysql-8.4.4-linux-glibc2.28-aarch64.tar.xz
-    mv mysql-8.4.4-linux-glibc2.28-aarch64 /usr/local/mysql
-    useradd -r -d /usr/local/mysql -s /bin/false mysql
-    mkdir -p /usr/local/mysql/data
-    chown -R mysql:mysql /usr/local/mysql
+MYSQL8_VERSION="${MYSQL8_VERSION:-8.4.13}"
+MYSQL8_URL="${MYSQL8_URL:-https://cdn.mysql.com/Downloads/MySQL-8.4/mysql-${MYSQL8_VERSION}-linux-glibc2.28-x86_64-minimal.tar.xz}"
+MYSQL8_HOST="mysql8.local"
+MYSQL8_PORT="3307"
+HESTIA_BIN="/usr/local/hestia/bin"
+ADMIN_PW_FILE="/root/.mysql8-admin-pw"
 
-    # Create MySQL 8 configuration
+if [ "$(uname -m)" != "x86_64" ]; then
+    echo "hcpp-mysql8: MySQL 8 generic binaries are only wired up for x86_64 here (got $(uname -m)). Skipping."
+    exit 1
+fi
 
-cat <<EOT > /usr/local/mysql/my.cnf
+# 1. libaio compatibility (Debian 13 ships libaio.so.1t64)
+if [ ! -e /usr/lib/x86_64-linux-gnu/libaio.so.1 ] && [ -e /usr/lib/x86_64-linux-gnu/libaio.so.1t64 ]; then
+    ln -sf /usr/lib/x86_64-linux-gnu/libaio.so.1t64 /usr/lib/x86_64-linux-gnu/libaio.so.1
+    ldconfig
+fi
+
+# 2. Dedicated system user
+id -u mysql8 >/dev/null 2>&1 || useradd -r -M -d /opt/mysql8 -s /usr/sbin/nologin mysql8
+
+# 3. Unpack the server binaries if needed
+if [ ! -x /opt/mysql8/bin/mysqld ]; then
+    echo "hcpp-mysql8: downloading MySQL ${MYSQL8_VERSION}..."
+    tmp=$(mktemp -d)
+    curl -sSL -o "$tmp/mysql8.tar.xz" "$MYSQL8_URL"
+    mkdir -p /opt/mysql8
+    tar -xJf "$tmp/mysql8.tar.xz" -C /opt/mysql8 --strip-components=1
+    rm -rf "$tmp"
+fi
+
+# 4. Layout
+mkdir -p /etc/mysql8/tls /var/lib/mysql8 /var/log/mysql8 /run/mysql8
+chown -R mysql8:mysql8 /var/lib/mysql8 /var/log/mysql8
+
+# 5. Server config (keep an existing file: it holds the TLS paths)
+if [ ! -f /etc/mysql8/my.cnf ]; then
+    cat > /etc/mysql8/my.cnf <<EOF
 [client]
-port=3306
-socket=/usr/local/mysql/mysql.sock
+port=${MYSQL8_PORT}
+socket=/run/mysql8/mysql8.sock
 default-character-set=utf8mb4
-
-[mysql]
-default-character-set=utf8mb4
-
-[mysqld_safe]
-socket=/usr/local/mysql/mysql.sock
 
 [mysqld]
-user=mysql
-pid-file=/usr/local/mysql/data/mysqld.pid
-socket=/usr/local/mysql/mysql.sock
-port=3306
-basedir=/usr/local/mysql
-datadir=/usr/local/mysql/data
-tmpdir=/tmp
-lc-messages-dir=/usr/local/mysql/share
-log_error=/var/log/mysql_error.log
-collation-server = utf8mb4_unicode_520_ci
-init-connect='SET NAMES utf8mb4'
-character-set-server = utf8mb4
-
+user=mysql8
+port=${MYSQL8_PORT}
+bind-address=127.0.0.1
+mysqlx=0
+socket=/run/mysql8/mysql8.sock
+basedir=/opt/mysql8
+datadir=/var/lib/mysql8
+pid-file=/run/mysql8/mysql8.pid
+log-error=/var/log/mysql8/error.log
+character-set-server=utf8mb4
+collation-server=utf8mb4_unicode_520_ci
+skip-log-bin
 symbolic-links=0
 local-infile=0
 
-skip-external-locking
-key_buffer_size = 256M
-max_allowed_packet = 32M
-table_open_cache = 256
-sort_buffer_size = 1M
-read_buffer_size = 1M
-read_rnd_buffer_size = 4M
-myisam_sort_buffer_size = 64M
-thread_cache_size = 8
-
-#innodb_use_native_aio = 0
-innodb_file_per_table
-
 max_connections=200
-max_user_connections=50
-wait_timeout=100
-interactive_timeout=50
-EOT
+max_allowed_packet=64M
+innodb_file_per_table
+innodb_buffer_pool_size=512M
 
-    # Allow mysql_error.log to be written by mysql
-    touch /var/log/mysql_error.log
-    chown mysql:mysql /var/log/mysql_error.log
+ssl-ca=/etc/mysql8/tls/ca.pem
+ssl-cert=/etc/mysql8/tls/server-cert.pem
+ssl-key=/etc/mysql8/tls/server-key.pem
+EOF
+fi
 
-    # Initialize and capture the temporary password from the output
-    initialize_output=$(mktemp)
-    /usr/local/mysql/bin/mysqld --initialize --user=mysql --datadir=/usr/local/mysql/data > "$initialize_output" 2>&1
-    temp_password=$(grep 'temporary password' "$initialize_output" | awk '{print $NF}')
+# 6. TLS: a private CA + server cert whose SAN matches mysql8.local. Debian's
+#    mariadb 11.x client verifies server certificates by default, and Hestia
+#    calls that client from every v-* command.
+if [ ! -f /etc/mysql8/tls/ca.pem ] || [ ! -f /etc/mysql8/tls/server-cert.pem ]; then
+    mkdir -p /etc/mysql8/tls
+    cd /etc/mysql8/tls
+    openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=hcpp-mysql8-ca" -keyout ca-key.pem -out ca.pem 2>/dev/null
+    printf "subjectAltName=DNS:%s,DNS:localhost,IP:127.0.0.1\n" "$MYSQL8_HOST" > server.ext
+    openssl req -newkey rsa:2048 -nodes -subj "/CN=${MYSQL8_HOST}" -keyout server-key.pem -out server.csr 2>/dev/null
+    openssl x509 -req -in server.csr -CA ca.pem -CAkey ca-key.pem -CAcreateserial -days 3650 -extfile server.ext -out server-cert.pem 2>/dev/null
+    rm -f server.csr server.ext ca-key.pem
+    chown -R mysql8:mysql8 /etc/mysql8/tls
+    chmod 600 /etc/mysql8/tls/*-key.pem
+fi
+if [ -f /etc/mysql8/tls/ca.pem ] && [ ! -f /usr/local/share/ca-certificates/hcpp-mysql8-ca.crt ]; then
+    cp /etc/mysql8/tls/ca.pem /usr/local/share/ca-certificates/hcpp-mysql8-ca.crt
+    update-ca-certificates >/dev/null 2>&1 || true
+fi
 
-    # Create the mysql service
+# 7. Initialize the data directory
+if [ ! -d /var/lib/mysql8/mysql ]; then
+    /opt/mysql8/bin/mysqld --defaults-file=/etc/mysql8/my.cnf --initialize-insecure
+fi
 
-cat <<EOT > /etc/systemd/system/mysql.service
+# 8. systemd unit
+cat > /etc/systemd/system/mysql8.service <<EOF
 [Unit]
-Description=MySQL Server
+Description=MySQL 8.4 LTS Server
 After=network.target
 
 [Service]
-User=mysql
-Group=mysql
-ExecStart=/usr/local/mysql/bin/mysqld --defaults-file=/usr/local/mysql/my.cnf
-Restart=always
-LimitNOFILE=5000
+User=mysql8
+Group=mysql8
+RuntimeDirectory=mysql8
+RuntimeDirectoryMode=0750
+ExecStart=/opt/mysql8/bin/mysqld --defaults-file=/etc/mysql8/my.cnf
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=10000
 
 [Install]
 WantedBy=multi-user.target
-EOT
-sleep 3
+EOF
+systemctl daemon-reload
+systemctl enable mysql8 >/dev/null 2>&1 || true
+systemctl start mysql8
 
-    # Start the MySQL service
-    systemctl daemon-reload
-    systemctl enable mysql
-    systemctl start mysql
+for _ in $(seq 1 30); do
+    systemctl is-active --quiet mysql8 && break
+    sleep 1
+done
+systemctl is-active --quiet mysql8 || { echo "hcpp-mysql8: MySQL 8 failed to start"; tail -20 /var/log/mysql8/error.log || true; exit 1; }
 
-    # Secure the MySQL installation using expect
-    ## TBD: Do this manually, review hestia install script for guidance
+# 9. Admin credentials (root has no password after --initialize-insecure)
+if [ ! -s "$ADMIN_PW_FILE" ]; then
+    P=$(openssl rand -base64 18 | tr -d "/+=" | cut -c1-20)
+    echo "$P" > "$ADMIN_PW_FILE"
+    chmod 600 "$ADMIN_PW_FILE"
+    /opt/mysql8/bin/mysql --defaults-file=/etc/mysql8/my.cnf --user=root --socket=/run/mysql8/mysql8.sock \
+        -e "ALTER USER 'root'@'localhost' IDENTIFIED BY '${P}'; CREATE USER IF NOT EXISTS 'hestia8'@'%' IDENTIFIED BY '${P}'; GRANT ALL PRIVILEGES ON *.* TO 'hestia8'@'%' WITH GRANT OPTION; FLUSH PRIVILEGES;"
+fi
+P=$(cat "$ADMIN_PW_FILE")
 
+# 10. Hostname alias
+grep -qE "^127\.0\.0\.1[[:space:]]+.*\b${MYSQL8_HOST}\b" /etc/hosts || echo "127.0.0.1 ${MYSQL8_HOST}" >> /etc/hosts
 
-# # Securing MariaDB/MySQL installation
-# 	mpass=$(gen_pass)
-# 	echo -e "[client]\npassword='$mpass'\n" > /root/.my.cnf
-# 	chmod 600 /root/.my.cnf
+# 11. Register the Hestia database host (only once)
+if ! grep -q "HOST='${MYSQL8_HOST}'" /usr/local/hestia/conf/mysql.conf 2>/dev/null; then
+    "$HESTIA_BIN/v-add-database-host" mysql "$MYSQL8_HOST" hestia8 "$P" 50 \
+        "UTF8,LATIN1,WIN1250,WIN1251,WIN1252,WIN1256,WIN1258,KOI8" template1 "$MYSQL8_PORT" || {
+        echo "hcpp-mysql8: v-add-database-host failed"
+        exit 1
+    }
+fi
 
-# 	if [ -f '/usr/bin/mariadb' ]; then
-# 		mysql_server="mariadb"
-# 	else
-# 		mysql_server="mysql"
-# 	fi
-# 	# Alter root password
-# 	$mysql_server -e "ALTER USER 'root'@'localhost' IDENTIFIED BY '$mpass'; FLUSH PRIVILEGES;"
-# 	if [ "$mysql_type" = 'MariaDB' ]; then
-# 		# Allow mysql access via socket for startup
-# 		$mysql_server -e "UPDATE mysql.global_priv SET priv=json_set(priv, '$.password_last_changed', UNIX_TIMESTAMP(), '$.plugin', 'mysql_native_password', '$.authentication_string', 'invalid', '$.auth_or', json_array(json_object(), json_object('plugin', 'unix_socket'))) WHERE User='root';"
-# 		# Disable anonymous users
-# 		$mysql_server -e "DELETE FROM mysql.global_priv WHERE User='';"
-# 	else
-# 		$mysql_server -e "ALTER USER 'root'@'localhost' IDENTIFIED WITH caching_sha2_password BY '$mpass';"
-# 		$mysql_server -e "DELETE FROM mysql.user WHERE User='';"
-# 		$mysql_server -e "DELETE FROM mysql.user WHERE User='root' AND Host NOT IN ('localhost', '127.0.0.1', '::1');"
-# 	fi
-# 	# Drop test database
-# 	$mysql_server -e "DROP DATABASE IF EXISTS test"
-# 	$mysql_server -e "DELETE FROM mysql.db WHERE Db='test' OR Db='test\\_%'"
-# 	# Flush privileges
-# 	$mysql_server -e "FLUSH PRIVILEGES;"
+# Pre-create the client cnf with the port: v-list-sys-db-status writes one
+# without a port if the file is missing.
+CNF="/usr/local/hestia/conf/.mysql.${MYSQL8_HOST}"
+if [ ! -f "$CNF" ]; then
+    printf "[client]\nhost='%s'\nuser='hestia8'\npassword='%s'\nport='%s'\n" "$MYSQL8_HOST" "$P" "$MYSQL8_PORT" > "$CNF"
+    chmod 600 "$CNF"
+    chown root:root "$CNF"
+fi
 
+# 12. phpMyAdmin second server
+if ! grep -rq "Servers.*${MYSQL8_HOST}" /etc/phpmyadmin/conf.d/ 2>/dev/null; then
+    cat > /etc/phpmyadmin/conf.d/02-mysql8.php <<EOF
+<?php
+\$cfg['Servers'][\$i]['host'] = '${MYSQL8_HOST}';
+\$cfg['Servers'][\$i]['port'] = '${MYSQL8_PORT}';
+\$cfg['Servers'][\$i]['hide_db'] = 'information_schema';
+EOF
+fi
 
+# 13. Notify the admin (best effort)
+"$HESTIA_BIN/v-add-user-notification" admin "MySQL 8" "MySQL 8 plugin has finished installing." >/dev/null 2>&1 || true
 
-
-#     expect <<EOF
-# spawn /usr/local/mysql/bin/mysql_secure_installation --socket=/usr/local/mysql/mysql.sock
-# expect "Enter password for user root:"
-# send "$temp_password\r"
-# expect "New password:"
-# send "personalweb\r"
-# expect "Re-enter new password:"
-# send "personalweb\r"
-# expect "VALIDATE PASSWORD COMPONENT can be used to test passwords and improve security.*"
-# send "n\r"
-# expect "Change the password for root ? ((Press y|Y for Yes, any other key for No) :"
-# send "n\r"
-# expect "Remove anonymous users? (Press y|Y for Yes, any other key for No) :"
-# send "y\r"
-# expect "Disallow root login remotely? (Press y|Y for Yes, any other key for No) :"
-# send "n\r"
-# expect "Remove test database and access to it? (Press y|Y for Yes, any other key for No) :"
-# send "y\r"
-# expect "Reload privilege tables now? (Press y|Y for Yes, any other key for No) :"
-# send "y\r"
-# expect eof
-# EOF
-
-else
-    bash hst-install.sh --apache yes --phpfpm yes --multiphp yes --vsftpd yes --proftpd no --named no --mariadb no --mysql8 yes --postgresql yes --exim no --dovecot no --sieve no --clamav no --spamassassin no --iptables yes --fail2ban no --quota no --api yes --interactive no --with-debs no  --port '8083' --hostname 'local.dev.pw' --email 'devstia@dev.pw' --username 'admin' --password 'personalweb' --lang 'en'
-
-fi 
-
-# Add ll globally
-cat <<EOT >> /etc/bash.bashrc
-alias ll='ls -alF'
-EOT
+echo "hcpp-mysql8: MySQL 8 ${MYSQL8_VERSION} ready on 127.0.0.1:${MYSQL8_PORT} (host: ${MYSQL8_HOST})"
