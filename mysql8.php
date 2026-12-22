@@ -27,6 +27,7 @@ class Mysql8 {
         $hcpp->add_action('hcpp_list_db_xpath', [$this, 'hcpp_list_db_xpath']);
         $hcpp->add_action('hcpp_add_db_xpath', [$this, 'hcpp_add_db_xpath']);
         $hcpp->add_action('hcpp_edit_db_xpath', [$this, 'hcpp_edit_db_xpath']);
+        $hcpp->add_action('hcpp_list_services_xpath', [$this, 'hcpp_list_services_xpath']);
         $hcpp->add_action('hcpp_edit_server_xpath', [$this, 'hcpp_edit_server_xpath']);
 
         // Rewrite the UI-only type "mysql8" into the native type "mysql" + host.
@@ -141,7 +142,7 @@ class Mysql8 {
                 $new = self::html_to_node(
                     $doc,
                     '<a class="' . htmlspecialchars($class, ENT_QUOTES) . '" href="' . htmlspecialchars($link, ENT_QUOTES) . '" target="_blank">'
-                    . '<i class="fas fa-database icon-maroon"></i>phpMyAdmin (MySQL8)</a>'
+                    . '<i class="fas fa-database icon-purple"></i>phpMyAdmin (MySQL8)</a>'
                 );
                 if ($new !== null) {
                     $maria->parentNode->insertBefore($new, $maria->nextSibling);
@@ -291,6 +292,37 @@ class Mysql8 {
         }
         $host = $hosts->length > 0 ? trim($hosts->item(0)->getAttribute('value')) : '';
         $type->setAttribute('value', $host === $host8 ? 'MySQL 8' : 'MariaDB');
+        return $xpath;
+    }
+
+    /**
+     * Server screen services table: there is no /edit/server/mysql8/ page,
+     * so drop the edit link (row name link and pencil action) for our row.
+     */
+    public function hcpp_list_services_xpath($xpath) {
+        $rows = $xpath->query("//div[contains(@class,'units-table-row') and @data-sort-name='mysql8']");
+        foreach ($rows as $row) {
+            // Name cell: replace the <a href="/edit/server/mysql8/"> with plain text.
+            $links = $xpath->query(".//a[contains(@href,'/edit/server/mysql8')]", $row);
+            foreach ($links as $a) {
+                if ($a->parentNode === null) {
+                    continue;
+                }
+                $isNameLink = ($a->parentNode->getAttribute('class') === 'units-table-cell units-table-heading-cell u-text-bold');
+                if ($isNameLink) {
+                    $a->parentNode->replaceChild($a->ownerDocument->createTextNode($a->textContent), $a);
+                } else {
+                    // Action button (pencil): remove its whole <li>.
+                    $li = $a;
+                    while ($li->parentNode !== null && $li->nodeName !== 'li') {
+                        $li = $li->parentNode;
+                    }
+                    if ($li->nodeName === 'li' && $li->parentNode !== null) {
+                        $li->parentNode->removeChild($li);
+                    }
+                }
+            }
+        }
         return $xpath;
     }
 
