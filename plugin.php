@@ -3,7 +3,7 @@
  * Plugin Name: MySQL8
  * Plugin URI: https://github.com/virtuosoft-dev/hcpp-mysql8
  * Description: Run MySQL 8 side-by-side with MariaDB on HestiaCP.
- * Version: 1.1.2
+ * Version: 1.1.3
  * Author: Virtuosoft (Stephen J. Carnam)
  */
 

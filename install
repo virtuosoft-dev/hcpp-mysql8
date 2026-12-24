@@ -139,11 +139,25 @@ systemctl daemon-reload
 systemctl enable mysql8 >/dev/null 2>&1 || true
 systemctl start mysql8
 
-for _ in $(seq 1 30); do
-    systemctl is-active --quiet mysql8 && break
+# systemd reports "active" as soon as mysqld forks, before the socket is
+# listening; wait for the server to actually answer a ping, otherwise the
+# very next mysql client call races it and dies with ERROR 2002.
+ready=no
+for _ in $(seq 1 60); do
+    if [ -S /run/mysql8/mysql8.sock ] &&
+       /opt/mysql8/bin/mysqladmin --defaults-file=/etc/mysql8/my.cnf \
+           --user=root --socket=/run/mysql8/mysql8.sock ping >/dev/null 2>&1; then
+        ready=yes
+        break
+    fi
     sleep 1
 done
-systemctl is-active --quiet mysql8 || { echo "hcpp-mysql8: MySQL 8 failed to start"; tail -20 /var/log/mysql8/error.log || true; exit 1; }
+if [ "$ready" != yes ]; then
+    echo "hcpp-mysql8: MySQL 8 failed to start"
+    systemctl --no-pager --lines=0 status mysql8 || true
+    tail -30 /var/log/mysql8/error.log || true
+    exit 1
+fi
 
 # 9. Admin credentials (root has no password after --initialize-insecure)
 if [ ! -s "$ADMIN_PW_FILE" ]; then

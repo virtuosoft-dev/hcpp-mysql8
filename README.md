@@ -36,7 +36,7 @@ Clone into the plugin folder named `mysql8`:
 
 ```
 cd /usr/local/hestia/plugins
-sudo git clone --branch v1.1.2 https://github.com/virtuosoft-dev/hcpp-mysql8 mysql8
+sudo git clone --branch v1.1.3 https://github.com/virtuosoft-dev/hcpp-mysql8 mysql8
 ```
 
 Then logout/login as admin (or Server -> Configure -> Plugins -> Save) to let
