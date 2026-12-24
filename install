@@ -20,12 +20,20 @@ MYSQL8_PORT="3307"
 HESTIA_BIN="/usr/local/hestia/bin"
 ADMIN_PW_FILE="/root/.mysql8-admin-pw"
 
-# 1. libaio compatibility (Debian 13 ships libaio.so.1t64, path is multiarch)
+# 1. Runtime libraries the generic tarball links against. Debian 13 only
+#    ships libaio so.1t64 (from libaio1t64); install the packages first, then
+#    add the libaio.so.1 symlink MySQL's binary looks for.
+apt-get update -q >/dev/null 2>&1 || true
+apt-get install -y -q libaio1t64 libnuma1 libncurses6 >/dev/null 2>&1 || true
 MULTIARCH="$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || true)"
 [ -n "$MULTIARCH" ] || MULTIARCH="x86_64-linux-gnu"
 if [ ! -e "/usr/lib/$MULTIARCH/libaio.so.1" ] && [ -e "/usr/lib/$MULTIARCH/libaio.so.1t64" ]; then
     ln -sf "/usr/lib/$MULTIARCH/libaio.so.1t64" "/usr/lib/$MULTIARCH/libaio.so.1"
     ldconfig
+fi
+if [ ! -e "/usr/lib/$MULTIARCH/libaio.so.1" ]; then
+    echo "hcpp-mysql8: libaio.so.1 missing (libaio1t64 not installed?); cannot start MySQL 8." >&2
+    exit 1
 fi
 
 # 2. Dedicated system user
