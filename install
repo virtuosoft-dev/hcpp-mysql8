@@ -159,15 +159,32 @@ if [ "$ready" != yes ]; then
     exit 1
 fi
 
-# 9. Admin credentials (root has no password after --initialize-insecure)
+# 9. Admin credentials (root has no password after --initialize-insecure).
+#    The password file survives a failed earlier run (it is written before the
+#    SQL runs), so always re-apply the SQL: authenticate as whatever works and
+#    make root and hestia8 both match the stored password.
 if [ ! -s "$ADMIN_PW_FILE" ]; then
     P=$(openssl rand -base64 18 | tr -d "/+=" | cut -c1-20)
-    echo "$P" > "$ADMIN_PW_FILE"
+    printf '%s\n' "$P" > "$ADMIN_PW_FILE"
     chmod 600 "$ADMIN_PW_FILE"
-    /opt/mysql8/bin/mysql --defaults-file=/etc/mysql8/my.cnf --user=root --socket=/run/mysql8/mysql8.sock \
-        -e "ALTER USER 'root'@'localhost' IDENTIFIED BY '${P}'; CREATE USER IF NOT EXISTS 'hestia8'@'%' IDENTIFIED BY '${P}'; GRANT ALL PRIVILEGES ON *.* TO 'hestia8'@'%' WITH GRANT OPTION; FLUSH PRIVILEGES;"
 fi
 P=$(cat "$ADMIN_PW_FILE")
+MYSQL8_CLIENT=(/opt/mysql8/bin/mysql --defaults-file=/etc/mysql8/my.cnf --socket=/run/mysql8/mysql8.sock)
+if "${MYSQL8_CLIENT[@]}" -u root -e "SELECT 1" >/dev/null 2>&1; then
+    AUTH=(-u root)
+elif "${MYSQL8_CLIENT[@]}" -u root -p"$P" -e "SELECT 1" >/dev/null 2>&1; then
+    AUTH=(-u root -p"$P")
+else
+    echo "hcpp-mysql8: cannot authenticate to MySQL 8 as root" >&2
+    exit 1
+fi
+"${MYSQL8_CLIENT[@]}" "${AUTH[@]}" <<SQL || { echo "hcpp-mysql8: failed to set up the admin accounts" >&2; exit 1; }
+ALTER USER 'root'@'localhost' IDENTIFIED BY '${P}';
+CREATE USER IF NOT EXISTS 'hestia8'@'%' IDENTIFIED BY '${P}';
+ALTER USER 'hestia8'@'%' IDENTIFIED BY '${P}';
+GRANT ALL PRIVILEGES ON *.* TO 'hestia8'@'%' WITH GRANT OPTION;
+FLUSH PRIVILEGES;
+SQL
 
 # 10. Hostname alias
 grep -qE "^127\.0\.0\.1[[:space:]]+.*\b${MYSQL8_HOST}\b" /etc/hosts || echo "127.0.0.1 ${MYSQL8_HOST}" >> /etc/hosts
