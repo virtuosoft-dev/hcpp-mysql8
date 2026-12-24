@@ -21,18 +21,21 @@ HESTIA_BIN="/usr/local/hestia/bin"
 ADMIN_PW_FILE="/root/.mysql8-admin-pw"
 
 # 1. Runtime libraries the generic tarball links against. Debian 13 only
-#    ships libaio so.1t64 (from libaio1t64); install the packages first, then
-#    add the libaio.so.1 symlink MySQL's binary looks for.
+#    ships libaio.so.1t64 (from libaio1t64); install the packages first, then
+#    add the libaio.so.1 symlink MySQL's binary looks for. Find the multiarch
+#    lib dir by glob: dpkg-architecture is in dpkg-dev, which is not always
+#    installed.
 apt-get update -q >/dev/null 2>&1 || true
-apt-get install -y -q libaio1t64 libnuma1 libncurses6 >/dev/null 2>&1 || true
-MULTIARCH="$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || true)"
-[ -n "$MULTIARCH" ] || MULTIARCH="x86_64-linux-gnu"
-if [ ! -e "/usr/lib/$MULTIARCH/libaio.so.1" ] && [ -e "/usr/lib/$MULTIARCH/libaio.so.1t64" ]; then
-    ln -sf "/usr/lib/$MULTIARCH/libaio.so.1t64" "/usr/lib/$MULTIARCH/libaio.so.1"
-    ldconfig
+if ! apt-get install -y -q libaio1t64 libnuma1 libncurses6; then
+    echo "hcpp-mysql8: warning: could not install libaio1t64/libnuma1/libncurses6" >&2
 fi
-if [ ! -e "/usr/lib/$MULTIARCH/libaio.so.1" ]; then
-    echo "hcpp-mysql8: libaio.so.1 missing (libaio1t64 not installed?); cannot start MySQL 8." >&2
+for t in /usr/lib/*-linux-gnu/libaio.so.1t64; do
+    [ -e "$t" ] || continue
+    [ -e "${t%t64}" ] || ln -sf "$t" "${t%t64}"
+done
+ldconfig 2>/dev/null || true
+if ! ls /usr/lib/*-linux-gnu/libaio.so.1 >/dev/null 2>&1; then
+    echo "hcpp-mysql8: libaio.so.1 missing after installing libaio1t64; cannot start MySQL 8." >&2
     exit 1
 fi
 
