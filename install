@@ -6,20 +6,25 @@
 set -euo pipefail
 
 MYSQL8_VERSION="${MYSQL8_VERSION:-8.4.13}"
-MYSQL8_URL="${MYSQL8_URL:-https://cdn.mysql.com/Downloads/MySQL-8.4/mysql-${MYSQL8_VERSION}-linux-glibc2.28-x86_64-minimal.tar.xz}"
+
+# MySQL's generic Linux builds: x86_64 has a -minimal flavour, aarch64 only
+# ships the full tarball (there is no -minimal aarch64 build on the CDN).
+case "$(uname -m)" in
+    x86_64|amd64)   MYSQL8_ARCH="x86_64";  MYSQL8_FLAVOR="-minimal" ;;
+    aarch64|arm64)  MYSQL8_ARCH="aarch64"; MYSQL8_FLAVOR="" ;;
+    *) echo "hcpp-mysql8: unsupported architecture $(uname -m). Skipping."; exit 1 ;;
+esac
+MYSQL8_URL="${MYSQL8_URL:-https://cdn.mysql.com/Downloads/MySQL-8.4/mysql-${MYSQL8_VERSION}-linux-glibc2.28-${MYSQL8_ARCH}${MYSQL8_FLAVOR}.tar.xz}"
 MYSQL8_HOST="mysql8.local"
 MYSQL8_PORT="3307"
 HESTIA_BIN="/usr/local/hestia/bin"
 ADMIN_PW_FILE="/root/.mysql8-admin-pw"
 
-if [ "$(uname -m)" != "x86_64" ]; then
-    echo "hcpp-mysql8: MySQL 8 generic binaries are only wired up for x86_64 here (got $(uname -m)). Skipping."
-    exit 1
-fi
-
-# 1. libaio compatibility (Debian 13 ships libaio.so.1t64)
-if [ ! -e /usr/lib/x86_64-linux-gnu/libaio.so.1 ] && [ -e /usr/lib/x86_64-linux-gnu/libaio.so.1t64 ]; then
-    ln -sf /usr/lib/x86_64-linux-gnu/libaio.so.1t64 /usr/lib/x86_64-linux-gnu/libaio.so.1
+# 1. libaio compatibility (Debian 13 ships libaio.so.1t64, path is multiarch)
+MULTIARCH="$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || true)"
+[ -n "$MULTIARCH" ] || MULTIARCH="x86_64-linux-gnu"
+if [ ! -e "/usr/lib/$MULTIARCH/libaio.so.1" ] && [ -e "/usr/lib/$MULTIARCH/libaio.so.1t64" ]; then
+    ln -sf "/usr/lib/$MULTIARCH/libaio.so.1t64" "/usr/lib/$MULTIARCH/libaio.so.1"
     ldconfig
 fi
 
@@ -33,6 +38,7 @@ if [ ! -x /opt/mysql8/bin/mysqld ]; then
     curl -sSL -o "$tmp/mysql8.tar.xz" "$MYSQL8_URL"
     mkdir -p /opt/mysql8
     tar -xJf "$tmp/mysql8.tar.xz" -C /opt/mysql8 --strip-components=1
+    rm -rf /opt/mysql8/mysql-test /opt/mysql8/docs /opt/mysql8/man /opt/mysql8/share/man
     rm -rf "$tmp"
 fi
 

@@ -36,7 +36,7 @@ Clone into the plugin folder named `mysql8`:
 
 ```
 cd /usr/local/hestia/plugins
-sudo git clone --branch v1.0.0 https://github.com/virtuosoft-dev/hcpp-mysql8 mysql8
+sudo git clone --branch v1.1.0 https://github.com/virtuosoft-dev/hcpp-mysql8 mysql8
 ```
 
 Then logout/login as admin (or Server -> Configure -> Plugins -> Save) to let
@@ -48,8 +48,9 @@ sudo ./install
 sudo touch /usr/local/hestia/data/hcpp/installed/mysql8
 ```
 
-x86_64 only for now (Oracle does not ship generic ARM binaries with the same
-layout; the install script exits cleanly on aarch64).
+x86_64 and aarch64 are both supported. On x86_64 the minimal tarball is
+used; Oracle ships no aarch64 `-minimal` build, so aarch64 installs the full
+MySQL tarball (a larger download and footprint).
 
 ## Backups and restore
 
