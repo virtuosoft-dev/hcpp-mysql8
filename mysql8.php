@@ -153,7 +153,11 @@ class Mysql8 {
         // Rows: relabel the Type cell per database host.
         $rows = $xpath->query("//div[contains(@class,'units-table-row') and @data-sort-server]");
         foreach ($rows as $row) {
-            $rowHost = $row->getAttribute('data-sort-server');
+            // Hestia's tohtml() encodes dots as &period; in this attribute, so
+            // decode before comparing the host with mysql.conf's host name.
+            $rowHost = html_entity_decode((string) $row->getAttribute('data-sort-server'), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            $rowHost = strtolower(trim($rowHost));
+            $compareHost8 = strtolower(trim($host8));
             $cells = $xpath->query(".//div[contains(@class,'units-table-cell')]", $row);
             foreach ($cells as $cell) {
                 // The Type cell has a mobile-only span reading "Type:".
@@ -168,8 +172,8 @@ class Mysql8 {
                     continue;
                 }
                 $label = null;
-                if ($rowHost === $host8) {
-                    $label = 'MySQL 8';
+                if ($rowHost === $compareHost8) {
+                    $label = 'MySQL8';
                 } elseif (stripos(trim($cell->textContent), 'mysql') !== false) {
                     $label = 'MariaDB';
                 }

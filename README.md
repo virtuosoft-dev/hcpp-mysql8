@@ -18,7 +18,7 @@ backup, restore) addresses the server through the database's `HOST`.
 
 ## UI integration (hcpp-mysql8 plugin)
 
-- **Database list**: Type shows `MariaDB` or `MySQL 8` per database; the
+- **Database list**: Type shows `MariaDB` or `MySQL8` per database; the
   toolbar button is relabelled `phpMyAdmin (MariaDB)` and a second
   `phpMyAdmin (MySQL8)` button (purple icon) opens phpMyAdmin server 2.
 - **Add Database**: the Type dropdown offers `MariaDB`, `MySQL 8` and
